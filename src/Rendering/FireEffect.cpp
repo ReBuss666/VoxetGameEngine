@@ -5,19 +5,26 @@
 
 FireEffect::FireEffect(int width, int height, int pixelSize)
     : width_(width), height_(height), pixelSize_(pixelSize),
-      firePixels_(width * height, 0), vertices_(sf::PrimitiveType::Triangles),
+      firePixels_(static_cast<size_t>(width) * static_cast<size_t>(height), 0),
+      pixelBuffer_(
+          static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0),
       flashActive_(true), flashCounter_(0), flashDuration_(FLASH_DURATION),
-      fuelEnabled_(true), rng_(std::random_device{}()), decayDist_(0, 1),
-      driftDist_(-1, 1), flashDist_(20, 36) {
+      fuelEnabled_(true), rngState_(0x9E3779B9u) {
   initPalette();
-  vertices_.resize(width * height * 6);
 
-  // Запускаем стартовую вспышку при создании эффекта
+  if (fireTexture_.resize({static_cast<unsigned int>(width_),
+                           static_cast<unsigned int>(height_)})) {
+    fireTexture_.setSmooth(false);
+    fireSprite_ = std::make_unique<sf::Sprite>(fireTexture_);
+    fireSprite_->setScale({static_cast<float>(pixelSize_),
+                           static_cast<float>(pixelSize_)});
+  }
+
   triggerFlash();
+  updateTexture();
 
-  std::cout << "[FireEffect] Initialized " << width << "x" << height << " ("
-            << (width * height * 6) << " vertices) with initial flash"
-            << std::endl;
+  std::cout << "[FireEffect] Initialized " << width << "x" << height
+            << " (texture-backed)" << std::endl;
 }
 
 void FireEffect::initPalette() {
@@ -60,43 +67,15 @@ void FireEffect::initPalette() {
   palette_[36] = sf::Color(255, 255, 255);
 }
 
-int FireEffect::getIndex(int x, int y) const {
-  if (x < 0 || x >= width_ || y < 0 || y >= height_)
-    return -1;
-  return y * width_ + x;
-}
-
 void FireEffect::fuel() {
+  const uint8_t val = fuelEnabled_ ? 36 : 0;
+  const size_t base = static_cast<size_t>(height_ - 1) * width_;
   for (int x = 0; x < width_; ++x) {
-    int idx = getIndex(x, height_ - 1);
-    if (idx != -1) {
-      firePixels_[idx] = fuelEnabled_ ? 36 : 0;
-    }
+    firePixels_[base + x] = val;
   }
 }
 
-void FireEffect::doFire(int x, int y) {
-  int src_index = getIndex(x, y);
-  if (src_index == -1)
-    return;
-
-  int heat = firePixels_[src_index];
-  if (heat <= 0)
-    return;
-
-  int decay = decayDist_(rng_);
-  int drift = driftDist_(rng_);
-
-  int dest_x = x + drift;
-  int dest_y = y - 1;
-
-  int dest_index = getIndex(dest_x, dest_y);
-  if (dest_index != -1) {
-    firePixels_[dest_index] = std::max(0, heat - decay);
-  }
-}
-
-void FireEffect::update() {
+void FireEffect::stepSimulation() {
   if (flashActive_) {
     flashCounter_++;
     if (flashCounter_ > flashDuration_) {
@@ -106,74 +85,82 @@ void FireEffect::update() {
 
   fuel();
 
-  for (int x = 0; x < width_; ++x) {
-    for (int y = 1; y < height_; ++y) {
-      doFire(x, y);
-    }
-  }
-
-  updateVertices();
-}
-
-void FireEffect::updateVertices() {
-  int vertexIndex = 0;
-
-  for (int y = 0; y < height_; ++y) {
+  uint8_t *pixels = firePixels_.data();
+  for (int y = 1; y < height_; ++y) {
+    const int rowOffset = y * width_;
+    const int dstRowOffset = (y - 1) * width_;
     for (int x = 0; x < width_; ++x) {
-      int heat = firePixels_[getIndex(x, y)];
-
-      sf::Color color;
-      if (heat > 0) {
-        color = palette_[std::min(heat, 36)];
-      } else {
-        color = sf::Color::Transparent;
+      const uint8_t heat = pixels[rowOffset + x];
+      if (heat == 0) {
+        pixels[dstRowOffset + x] = 0;
+        continue;
       }
 
-      float left = static_cast<float>(x * pixelSize_);
-      float top = static_cast<float>(y * pixelSize_);
-      float right = left + static_cast<float>(pixelSize_);
-      float bottom = top + static_cast<float>(pixelSize_);
-
-      vertices_[vertexIndex + 0].position = sf::Vector2f{left, top};
-      vertices_[vertexIndex + 0].color = color;
-
-      vertices_[vertexIndex + 1].position = sf::Vector2f{left, bottom};
-      vertices_[vertexIndex + 1].color = color;
-
-      vertices_[vertexIndex + 2].position = sf::Vector2f{right, top};
-      vertices_[vertexIndex + 2].color = color;
-
-      vertices_[vertexIndex + 3].position = sf::Vector2f{left, bottom};
-      vertices_[vertexIndex + 3].color = color;
-
-      vertices_[vertexIndex + 4].position = sf::Vector2f{right, bottom};
-      vertices_[vertexIndex + 4].color = color;
-
-      vertices_[vertexIndex + 5].position = sf::Vector2f{right, top};
-      vertices_[vertexIndex + 5].color = color;
-
-      vertexIndex += 6;
+      const uint32_t r = fastRand();
+      const int decay = static_cast<int>(r & 1u);
+      const int drift = static_cast<int>((r >> 1) % 3u) - 1;
+      const int destX = x + drift;
+      if (destX >= 0 && destX < width_) {
+        pixels[dstRowOffset + destX] =
+            (heat > decay) ? static_cast<uint8_t>(heat - decay) : 0;
+      }
     }
   }
+}
+
+void FireEffect::update(float deltaTime) {
+  constexpr float FIXED_STEP = 1.0f / 60.0f;
+  accumulator_ += std::min(deltaTime, 0.05f);
+
+  bool stepped = false;
+  int steps = 0;
+  while (accumulator_ >= FIXED_STEP && steps < 2) {
+    stepSimulation();
+    accumulator_ -= FIXED_STEP;
+    stepped = true;
+    steps++;
+  }
+
+  if (stepped) {
+    updateTexture();
+  }
+}
+
+void FireEffect::updateTexture() {
+  const size_t total = static_cast<size_t>(width_) * static_cast<size_t>(height_);
+  uint8_t *dst = pixelBuffer_.data();
+  const uint8_t *src = firePixels_.data();
+
+  for (size_t i = 0; i < total; ++i) {
+    const sf::Color &c = palette_[std::min<uint8_t>(src[i], 36)];
+    const size_t idx = i * 4;
+    dst[idx + 0] = c.r;
+    dst[idx + 1] = c.g;
+    dst[idx + 2] = c.b;
+    dst[idx + 3] = c.a;
+  }
+
+  fireTexture_.update(dst);
 }
 
 void FireEffect::triggerFlash() {
-  for (int i = 0; i < static_cast<int>(firePixels_.size()); ++i) {
-    firePixels_[i] = flashDist_(rng_);
+  for (auto &px : firePixels_) {
+    px = static_cast<uint8_t>(20u + (fastRand() % 17u));
   }
   flashActive_ = true;
   flashCounter_ = 0;
 }
 
-void FireEffect::render(sf::RenderWindow &window) { window.draw(vertices_); }
+void FireEffect::render(sf::RenderWindow &window) {
+  if (fireSprite_) {
+    window.draw(*fireSprite_);
+  }
+}
 
 void FireEffect::enableFuel() { fuelEnabled_ = true; }
-
 void FireEffect::disableFuel() { fuelEnabled_ = false; }
-
 void FireEffect::resetFlash() {
   flashActive_ = true;
   flashCounter_ = 0;
 }
-
 bool FireEffect::isFlashActive() const { return flashActive_; }

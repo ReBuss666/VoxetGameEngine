@@ -19,7 +19,6 @@ public:
     sf::Texture* getTexture(const std::string& filepath) {
         auto it = textures_.find(filepath);
         if (it != textures_.end()) {
-            std::cout << "[ResourceManager] Texture '" << filepath << "' loaded from cache" << std::endl;
             return it->second.get();
         }
 
@@ -40,7 +39,6 @@ public:
     sf::Font* getFont(const std::string& filepath) {
         auto it = fonts_.find(filepath);
         if (it != fonts_.end()) {
-            std::cout << "[ResourceManager] Font '" << filepath << "' loaded from cache" << std::endl;
             return it->second.get();
         }
 

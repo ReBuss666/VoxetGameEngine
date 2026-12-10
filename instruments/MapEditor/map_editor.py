@@ -43,6 +43,64 @@ from PySide6 import QtCore, QtGui, QtWidgets
 # Default save directory (relative to this script)
 SCRIPT_DIR = Path(__file__).parent
 DEFAULT_MAP_DIR = SCRIPT_DIR.parent.parent / "assets" / "maps"
+WALL_TEXTURES_DIR = SCRIPT_DIR.parent.parent / "assets" / "textures" / "walls"
+
+_TEXTURE_PIXMAP_CACHE: dict = {}
+
+
+def scan_wall_textures() -> List[str]:
+    """Scan assets/textures/walls/ for all supported image textures."""
+    if not WALL_TEXTURES_DIR.exists():
+        return []
+    exts = {".png", ".jpg", ".jpeg", ".bmp"}
+    files = [
+        p.name
+        for p in WALL_TEXTURES_DIR.iterdir()
+        if p.is_file() and p.suffix.lower() in exts
+    ]
+    files.sort()
+    return files
+
+
+def load_texture_pixmap(name: str, size: int = 48) -> Optional[QtGui.QPixmap]:
+    """Load crisp nearest-neighbor scaled QPixmap for a wall texture."""
+    if not name:
+        return None
+    key = (name, size)
+    if key in _TEXTURE_PIXMAP_CACHE:
+        return _TEXTURE_PIXMAP_CACHE[key]
+    path = WALL_TEXTURES_DIR / name
+    if not path.exists():
+        return None
+    pm = QtGui.QPixmap(str(path))
+    if pm.isNull():
+        return None
+    scaled = pm.scaled(
+        size,
+        size,
+        QtCore.Qt.KeepAspectRatio,
+        QtCore.Qt.FastTransformation,
+    )
+    _TEXTURE_PIXMAP_CACHE[key] = scaled
+    return scaled
+
+
+def load_texture_icon(name: str, size: int = 28) -> QtGui.QIcon:
+    pm = load_texture_pixmap(name, size)
+    return QtGui.QIcon(pm) if pm else QtGui.QIcon()
+
+
+def populate_texture_combo(combo: QtWidgets.QComboBox, textures: List[str], icon_size: int = 24):
+    """Populate a QComboBox with texture names and crisp thumbnail icons."""
+    current = combo.currentText()
+    combo.blockSignals(True)
+    combo.clear()
+    combo.setIconSize(QtCore.QSize(icon_size, icon_size))
+    combo.addItem("")
+    for tex in textures:
+        combo.addItem(load_texture_icon(tex, icon_size), tex)
+    combo.setCurrentText(current)
+    combo.blockSignals(False)
 
 Point = Tuple[float, float]
 
@@ -248,10 +306,13 @@ class MapView(QtWidgets.QGraphicsView):
 class WallPropertiesPanel(QtWidgets.QWidget):
     """Panel for editing individual wall properties."""
     changed = QtCore.Signal()
+    copy_to_all_requested = QtCore.Signal()
+    wall_selected = QtCore.Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._wall: Optional[WallData] = None
+        self._sector: Optional[SectorData] = None
         self._wall_index: int = -1
         self._updating = False
         self._textures: List[str] = []
@@ -259,25 +320,46 @@ class WallPropertiesPanel(QtWidgets.QWidget):
 
     def _build_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
-        
+
         self.title_label = QtWidgets.QLabel("Wall Properties")
         self.title_label.setStyleSheet("font-weight: bold; font-size: 14px;")
         layout.addWidget(self.title_label)
 
+        # Quick wall selector dropdown for the active sector
+        wall_sel_layout = QtWidgets.QHBoxLayout()
+        wall_sel_layout.addWidget(QtWidgets.QLabel("Select Wall:"))
+        self.wall_selector = QtWidgets.QComboBox()
+        wall_sel_layout.addWidget(self.wall_selector, 1)
+        layout.addLayout(wall_sel_layout)
+
+        # Live 64x64 pixel-art texture preview
+        preview_layout = QtWidgets.QHBoxLayout()
+        self.preview_label = QtWidgets.QLabel("No texture")
+        self.preview_label.setFixedSize(68, 68)
+        self.preview_label.setAlignment(QtCore.Qt.AlignCenter)
+        self.preview_label.setStyleSheet(
+            "border: 1px solid #666; background: #222; color: #aaa; font-size: 10px;"
+        )
+        preview_layout.addWidget(self.preview_label)
+        self.preview_info = QtWidgets.QLabel("Select a wall to edit textures")
+        self.preview_info.setWordWrap(True)
+        preview_layout.addWidget(self.preview_info, 1)
+        layout.addLayout(preview_layout)
+
         form = QtWidgets.QFormLayout()
-        
-        # Textures with combo boxes
+
+        # Textures with icon combo boxes
         self.upper_tex = QtWidgets.QComboBox()
         self.upper_tex.setEditable(True)
         self.middle_tex = QtWidgets.QComboBox()
         self.middle_tex.setEditable(True)
         self.lower_tex = QtWidgets.QComboBox()
         self.lower_tex.setEditable(True)
-        
+
         self.neighbor_spin = QtWidgets.QSpinBox()
         self.neighbor_spin.setRange(-1, 9999)
         self.neighbor_spin.setSpecialValueText("None")
-        
+
         # Wall flags
         self.flag_blocking = QtWidgets.QCheckBox("Blocking")
         self.flag_transparent = QtWidgets.QCheckBox("Transparent")
@@ -300,13 +382,17 @@ class WallPropertiesPanel(QtWidgets.QWidget):
         layout.addLayout(flags_layout2)
 
         # Quick texture buttons
-        quick_layout = QtWidgets.QHBoxLayout()
-        self.btn_copy_to_all = QtWidgets.QPushButton("Copy to All Walls")
+        quick_layout = QtWidgets.QVBoxLayout()
+        self.btn_apply_uml = QtWidgets.QPushButton("Apply Middle to U/M/L")
+        self.btn_apply_uml.clicked.connect(self._apply_middle_to_all_slots)
+        self.btn_copy_to_all = QtWidgets.QPushButton("Copy to All Walls in Sector")
         self.btn_copy_to_all.clicked.connect(self._copy_to_all_walls)
+        quick_layout.addWidget(self.btn_apply_uml)
         quick_layout.addWidget(self.btn_copy_to_all)
         layout.addLayout(quick_layout)
 
         # Connect signals
+        self.wall_selector.currentIndexChanged.connect(self._on_wall_selector_changed)
         for combo in [self.upper_tex, self.middle_tex, self.lower_tex]:
             combo.currentTextChanged.connect(self._emit_changed)
         self.neighbor_spin.valueChanged.connect(self._emit_changed)
@@ -316,19 +402,31 @@ class WallPropertiesPanel(QtWidgets.QWidget):
         layout.addStretch(1)
 
     def set_textures(self, textures: List[str]):
-        self._textures = textures
+        self._textures = list(textures)
         for combo in [self.upper_tex, self.middle_tex, self.lower_tex]:
-            current = combo.currentText()
-            combo.clear()
-            combo.addItem("")
-            combo.addItems(textures)
-            combo.setCurrentText(current)
+            populate_texture_combo(combo, self._textures, icon_size=24)
+        self._update_preview()
+
+    def set_sector_walls(self, sector: Optional[SectorData], selected_index: int = -1):
+        self._sector = sector
+        self.wall_selector.blockSignals(True)
+        self.wall_selector.clear()
+        if sector:
+            for i, w in enumerate(sector.walls):
+                tex_label = w.middle_texture or "(default)"
+                tag = f" [P->{w.neighbor_id}]" if w.neighbor_id is not None else ""
+                self.wall_selector.addItem(f"Wall {i}: {tex_label}{tag}")
+            if 0 <= selected_index < len(sector.walls):
+                self.wall_selector.setCurrentIndex(selected_index)
+            else:
+                self.wall_selector.setCurrentIndex(-1)
+        self.wall_selector.blockSignals(False)
 
     def set_wall(self, wall: Optional[WallData], index: int = -1):
         self._wall = wall
         self._wall_index = index
         self._updating = True
-        
+
         if not wall:
             self.title_label.setText("Wall Properties (none selected)")
             self.upper_tex.setCurrentText("")
@@ -337,6 +435,7 @@ class WallPropertiesPanel(QtWidgets.QWidget):
             self.neighbor_spin.setValue(-1)
             for cb in [self.flag_blocking, self.flag_transparent, self.flag_two_sided, self.flag_door]:
                 cb.setChecked(False)
+            self._update_preview()
             self._updating = False
             return
 
@@ -349,12 +448,46 @@ class WallPropertiesPanel(QtWidgets.QWidget):
         self.flag_transparent.setChecked(bool(wall.flags & 2))
         self.flag_two_sided.setChecked(bool(wall.flags & 4))
         self.flag_door.setChecked(bool(wall.flags & 8))
+        if self._sector and 0 <= index < self.wall_selector.count():
+            self.wall_selector.blockSignals(True)
+            self.wall_selector.setCurrentIndex(index)
+            self.wall_selector.blockSignals(False)
+        self._update_preview()
         self._updating = False
+
+    def _update_preview(self):
+        tex_name = ""
+        if self._wall:
+            tex_name = self.middle_tex.currentText() or self.upper_tex.currentText() or self.lower_tex.currentText()
+        pm = load_texture_pixmap(tex_name, 64)
+        if pm:
+            self.preview_label.setPixmap(pm)
+            self.preview_info.setText(f"Active: {tex_name}\nFrom assets/textures/walls/")
+        else:
+            self.preview_label.setPixmap(QtGui.QPixmap())
+            self.preview_label.setText("None")
+            if self._wall:
+                self.preview_info.setText(
+                    f"Texture: {tex_name or '(default)'}\nSelect from dropdown or Paint tool [B]"
+                )
+            else:
+                self.preview_info.setText("Select a wall to edit textures")
+
+    def _on_wall_selector_changed(self, index: int):
+        if self._updating or index < 0:
+            return
+        self.wall_selected.emit(index)
 
     def _emit_changed(self):
         if self._updating or not self._wall:
             return
         self.apply_to_wall()
+        self._update_preview()
+        if self._sector and 0 <= self._wall_index < self.wall_selector.count():
+            w = self._wall
+            tex_label = w.middle_texture or "(default)"
+            tag = f" [P->{w.neighbor_id}]" if w.neighbor_id is not None else ""
+            self.wall_selector.setItemText(self._wall_index, f"Wall {self._wall_index}: {tex_label}{tag}")
         self.changed.emit()
 
     def apply_to_wall(self):
@@ -372,14 +505,31 @@ class WallPropertiesPanel(QtWidgets.QWidget):
         if self.flag_door.isChecked(): flags |= 8
         self._wall.flags = flags
 
+    def _apply_middle_to_all_slots(self):
+        if not self._wall:
+            return
+        mid = self.middle_tex.currentText()
+        self._updating = True
+        self.upper_tex.setCurrentText(mid)
+        self.lower_tex.setCurrentText(mid)
+        self._updating = False
+        self._emit_changed()
+
     def _copy_to_all_walls(self):
         """Signal parent to copy current wall textures to all walls in sector."""
-        self.changed.emit()  # Will be handled specially
+        if not self._wall:
+            return
+        self.apply_to_wall()
+        self.copy_to_all_requested.emit()
 
 
 class TextureManagerPanel(QtWidgets.QWidget):
-    """Panel for managing texture list."""
+    """Panel for managing and applying wall/floor textures from assets/textures/walls/."""
     textures_changed = QtCore.Signal(list)
+    apply_to_wall_requested = QtCore.Signal(str)
+    apply_to_sector_requested = QtCore.Signal(str)
+    apply_to_floor_requested = QtCore.Signal(str)
+    apply_to_ceiling_requested = QtCore.Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -388,41 +538,97 @@ class TextureManagerPanel(QtWidgets.QWidget):
 
     def _build_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
-        
-        label = QtWidgets.QLabel("Texture Library")
+
+        label = QtWidgets.QLabel("Texture Library (assets/textures/walls)")
         label.setStyleSheet("font-weight: bold;")
         layout.addWidget(label)
 
         self.texture_list = QtWidgets.QListWidget()
         self.texture_list.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.texture_list.setIconSize(QtCore.QSize(36, 36))
         layout.addWidget(self.texture_list, 1)
 
+        apply_grid = QtWidgets.QGridLayout()
+        self.btn_apply_wall = QtWidgets.QPushButton("Apply to Wall")
+        self.btn_apply_sector = QtWidgets.QPushButton("Apply to Sector Walls")
+        self.btn_apply_floor = QtWidgets.QPushButton("Set Floor")
+        self.btn_apply_ceiling = QtWidgets.QPushButton("Set Ceiling")
+        apply_grid.addWidget(self.btn_apply_wall, 0, 0)
+        apply_grid.addWidget(self.btn_apply_sector, 0, 1)
+        apply_grid.addWidget(self.btn_apply_floor, 1, 0)
+        apply_grid.addWidget(self.btn_apply_ceiling, 1, 1)
+        layout.addLayout(apply_grid)
+
         btn_layout = QtWidgets.QHBoxLayout()
+        self.btn_refresh = QtWidgets.QPushButton("Refresh Folder")
         self.btn_add = QtWidgets.QPushButton("+")
         self.btn_add.setMaximumWidth(30)
         self.btn_remove = QtWidgets.QPushButton("-")
         self.btn_remove.setMaximumWidth(30)
+        btn_layout.addWidget(self.btn_refresh)
         btn_layout.addWidget(self.btn_add)
         btn_layout.addWidget(self.btn_remove)
         btn_layout.addStretch()
         layout.addLayout(btn_layout)
 
+        self.btn_refresh.clicked.connect(self._refresh_from_disk)
         self.btn_add.clicked.connect(self._add_texture)
         self.btn_remove.clicked.connect(self._remove_texture)
+        self.btn_apply_wall.clicked.connect(self._emit_apply_wall)
+        self.btn_apply_sector.clicked.connect(self._emit_apply_sector)
+        self.btn_apply_floor.clicked.connect(self._emit_apply_floor)
+        self.btn_apply_ceiling.clicked.connect(self._emit_apply_ceiling)
+        self.texture_list.itemDoubleClicked.connect(lambda _: self._emit_apply_wall())
 
     def set_textures(self, textures: List[str]):
         self._textures = list(textures)
         self.texture_list.clear()
-        self.texture_list.addItems(self._textures)
+        for tex in self._textures:
+            item = QtWidgets.QListWidgetItem(load_texture_icon(tex, 36), tex)
+            self.texture_list.addItem(item)
 
     def get_textures(self) -> List[str]:
         return self._textures
+
+    def get_selected_texture(self) -> str:
+        item = self.texture_list.currentItem()
+        return item.text() if item else ""
+
+    def _refresh_from_disk(self):
+        _TEXTURE_PIXMAP_CACHE.clear()
+        disk_textures = scan_wall_textures()
+        merged = list(disk_textures)
+        for t in self._textures:
+            if t not in merged:
+                merged.append(t)
+        self.set_textures(merged)
+        self.textures_changed.emit(self._textures)
+
+    def _emit_apply_wall(self):
+        tex = self.get_selected_texture()
+        if tex:
+            self.apply_to_wall_requested.emit(tex)
+
+    def _emit_apply_sector(self):
+        tex = self.get_selected_texture()
+        if tex:
+            self.apply_to_sector_requested.emit(tex)
+
+    def _emit_apply_floor(self):
+        tex = self.get_selected_texture()
+        if tex:
+            self.apply_to_floor_requested.emit(tex)
+
+    def _emit_apply_ceiling(self):
+        tex = self.get_selected_texture()
+        if tex:
+            self.apply_to_ceiling_requested.emit(tex)
 
     def _add_texture(self):
         text, ok = QtWidgets.QInputDialog.getText(self, "Add Texture", "Texture name:")
         if ok and text and text not in self._textures:
             self._textures.append(text)
-            self.texture_list.addItem(text)
+            self.texture_list.addItem(QtWidgets.QListWidgetItem(load_texture_icon(text, 36), text))
             self.textures_changed.emit(self._textures)
 
     def _remove_texture(self):
@@ -667,11 +873,13 @@ class VertexEditorPanel(QtWidgets.QWidget):
 class PropertiesPanel(QtWidgets.QWidget):
     changed = QtCore.Signal()
     neighbor_changed = QtCore.Signal(int, Optional[int])
+    wall_row_clicked = QtCore.Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._sector: Optional[SectorData] = None
         self._updating = False
+        self._textures: List[str] = []
         self._build_ui()
 
     def _build_ui(self):
@@ -687,8 +895,10 @@ class PropertiesPanel(QtWidgets.QWidget):
         self.light_spin = QtWidgets.QSpinBox()
         self.light_spin.setRange(0, 255)
 
-        self.floor_tex = QtWidgets.QLineEdit()
-        self.ceiling_tex = QtWidgets.QLineEdit()
+        self.floor_tex = QtWidgets.QComboBox()
+        self.floor_tex.setEditable(True)
+        self.ceiling_tex = QtWidgets.QComboBox()
+        self.ceiling_tex.setEditable(True)
 
         self.flag_damage = QtWidgets.QCheckBox("Damage")
         self.flag_secret = QtWidgets.QCheckBox("Secret")
@@ -709,8 +919,8 @@ class PropertiesPanel(QtWidgets.QWidget):
         flags_layout.addWidget(self.flag_outdoor)
         layout.addLayout(flags_layout)
 
-        self.wall_table = QtWidgets.QTableWidget(0, 3)
-        self.wall_table.setHorizontalHeaderLabels(["Start", "End", "Neighbor ID (-1 none)"])
+        self.wall_table = QtWidgets.QTableWidget(0, 4)
+        self.wall_table.setHorizontalHeaderLabels(["Start", "End", "Neighbor", "Texture"])
         self.wall_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         layout.addWidget(self.wall_table, 1)
 
@@ -718,8 +928,6 @@ class PropertiesPanel(QtWidgets.QWidget):
             self.floor_spin,
             self.ceiling_spin,
             self.light_spin,
-            self.floor_tex,
-            self.ceiling_tex,
             self.flag_damage,
             self.flag_secret,
             self.flag_water,
@@ -727,8 +935,16 @@ class PropertiesPanel(QtWidgets.QWidget):
         ]:
             widget.editingFinished.connect(self._emit_changed) if hasattr(widget, "editingFinished") else widget.stateChanged.connect(self._emit_changed)
 
+        self.floor_tex.currentTextChanged.connect(self._emit_changed)
+        self.ceiling_tex.currentTextChanged.connect(self._emit_changed)
         self.wall_table.cellChanged.connect(self._wall_cell_changed)
+        self.wall_table.cellClicked.connect(lambda row, _col: self.wall_row_clicked.emit(row))
         layout.addStretch(1)
+
+    def set_textures(self, textures: List[str]):
+        self._textures = list(textures)
+        populate_texture_combo(self.floor_tex, self._textures, icon_size=22)
+        populate_texture_combo(self.ceiling_tex, self._textures, icon_size=22)
 
     def set_sector(self, sector: Optional[SectorData]):
         self._sector = sector
@@ -737,8 +953,8 @@ class PropertiesPanel(QtWidgets.QWidget):
             self.floor_spin.setValue(0.0)
             self.ceiling_spin.setValue(3.0)
             self.light_spin.setValue(255)
-            self.floor_tex.setText("")
-            self.ceiling_tex.setText("")
+            self.floor_tex.setCurrentText("")
+            self.ceiling_tex.setCurrentText("")
             for cb in [self.flag_damage, self.flag_secret, self.flag_water, self.flag_outdoor]:
                 cb.setChecked(False)
             self.wall_table.setRowCount(0)
@@ -747,8 +963,8 @@ class PropertiesPanel(QtWidgets.QWidget):
         self.floor_spin.setValue(sector.floor_height)
         self.ceiling_spin.setValue(sector.ceiling_height)
         self.light_spin.setValue(sector.light_level)
-        self.floor_tex.setText(sector.floor_texture)
-        self.ceiling_tex.setText(sector.ceiling_texture)
+        self.floor_tex.setCurrentText(sector.floor_texture)
+        self.ceiling_tex.setCurrentText(sector.ceiling_texture)
         self.flag_damage.setChecked(bool(sector.flags & 1))
         self.flag_secret.setChecked(bool(sector.flags & 2))
         self.flag_water.setChecked(bool(sector.flags & 4))
@@ -760,17 +976,22 @@ class PropertiesPanel(QtWidgets.QWidget):
         if not self._sector:
             self.wall_table.setRowCount(0)
             return
+        self._updating = True
         self.wall_table.setRowCount(len(self._sector.walls))
         for row, wall in enumerate(self._sector.walls):
-            start_item = QtWidgets.QTableWidgetItem(f"({wall.start[0]:.1f}, {wall.start[1]:.1f})")
+            start_item = QtWidgets.QTableWidgetItem(f"({wall.start[0]:.0f},{wall.start[1]:.0f})")
             start_item.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled)
-            end_item = QtWidgets.QTableWidgetItem(f"({wall.end[0]:.1f}, {wall.end[1]:.1f})")
+            end_item = QtWidgets.QTableWidgetItem(f"({wall.end[0]:.0f},{wall.end[1]:.0f})")
             end_item.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled)
             neighbor_item = QtWidgets.QTableWidgetItem(str(wall.neighbor_id if wall.neighbor_id is not None else -1))
             neighbor_item.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEditable | QtCore.Qt.ItemIsEnabled)
+            tex_item = QtWidgets.QTableWidgetItem(wall.middle_texture or "(default)")
+            tex_item.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled)
             self.wall_table.setItem(row, 0, start_item)
             self.wall_table.setItem(row, 1, end_item)
             self.wall_table.setItem(row, 2, neighbor_item)
+            self.wall_table.setItem(row, 3, tex_item)
+        self._updating = False
 
     def _emit_changed(self):
         if self._updating:
@@ -794,8 +1015,8 @@ class PropertiesPanel(QtWidgets.QWidget):
         self._sector.floor_height = self.floor_spin.value()
         self._sector.ceiling_height = self.ceiling_spin.value()
         self._sector.light_level = self.light_spin.value()
-        self._sector.floor_texture = self.floor_tex.text()
-        self._sector.ceiling_texture = self.ceiling_tex.text()
+        self._sector.floor_texture = self.floor_tex.currentText()
+        self._sector.ceiling_texture = self.ceiling_tex.currentText()
         flags = 0
         if self.flag_damage.isChecked():
             flags |= 1
@@ -806,7 +1027,6 @@ class PropertiesPanel(QtWidgets.QWidget):
         if self.flag_outdoor.isChecked():
             flags |= 8
         self._sector.flags = flags
-        # walls neighbors already updated via signal
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -828,6 +1048,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mode_marquee = False  # Marquee selection mode
         self.mode_split = False  # Split tool mode
         self.mode_stairs = False  # Stairs drawing mode
+        self.mode_paint = False  # Wall texture paint mode
         self.grabbed_vertex_index: Optional[int] = None
         self.grab_origin: Optional[Point] = None  # For angle snapping reference
         self.grab_mode_type: str = "vertex"  # "vertex", "sector", "multi"
@@ -840,7 +1061,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.multi_vertex_drag = False  # Dragging multiple selected vertices
         self.multi_vertex_offsets: List[Tuple[SectorData, int, float, float]] = []  # (sector, idx, dx, dy)
         self.snap_threshold = 15.0  # Snap to nearby vertices within this distance
-        self.textures: List[str] = ["brick.png", "stone.png", "metal.png", "wood.png", "concrete.png"]
+        self.textures: List[str] = scan_wall_textures() or [
+            "brick.png", "concrete.png", "floor.png", "glass.png", "planks.png", "wood.png"
+        ]
+        self.extra_map_data: dict = {}  # Preserves targets, playerSpawn, etc. on load/save
         self.selected_vertices: List[Tuple[SectorData, int]] = []  # List of (sector, vertex_index)
         self.circle_segments = 16  # Number of segments for circle
         self.marquee_start: Optional[Point] = None  # For marquee selection
@@ -855,25 +1079,26 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.addWidget(self.view)
         
         # Right panel with tabs
-        right_panel = QtWidgets.QTabWidget()
+        self.right_panel = QtWidgets.QTabWidget()
         self.properties = PropertiesPanel(self)
         self.wall_properties = WallPropertiesPanel(self)
         self.vertex_editor = VertexEditorPanel(self)
         self.texture_manager = TextureManagerPanel(self)
-        
-        right_panel.addTab(self.properties, "Sector")
-        right_panel.addTab(self.wall_properties, "Wall")
-        right_panel.addTab(self.vertex_editor, "Vertices")
-        right_panel.addTab(self.texture_manager, "Textures")
-        
-        splitter.addWidget(right_panel)
+
+        self.right_panel.addTab(self.properties, "Sector")
+        self.right_panel.addTab(self.wall_properties, "Wall")
+        self.right_panel.addTab(self.vertex_editor, "Vertices")
+        self.right_panel.addTab(self.texture_manager, "Textures")
+
+        splitter.addWidget(self.right_panel)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
         self.setCentralWidget(splitter)
-        
+
         # Initialize texture lists
         self.texture_manager.set_textures(self.textures)
         self.wall_properties.set_textures(self.textures)
+        self.properties.set_textures(self.textures)
 
         toolbar = self.addToolBar("Tools")
         self.action_select = toolbar.addAction("Select")
@@ -937,6 +1162,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.action_stairs = toolbar.addAction("Stairs")
         self.action_stairs.setShortcut(QtGui.QKeySequence("T"))
         self.action_stairs.setCheckable(True)
+        toolbar.addSeparator()
+        self.action_paint = toolbar.addAction("Paint")
+        self.action_paint.setShortcut(QtGui.QKeySequence("B"))
+        self.action_paint.setCheckable(True)
+        self.paint_tex_combo = QtWidgets.QComboBox()
+        self.paint_tex_combo.setMinimumWidth(140)
+        populate_texture_combo(self.paint_tex_combo, self.textures, icon_size=20)
+        if self.textures:
+            self.paint_tex_combo.setCurrentText(self.textures[0])
+        toolbar.addWidget(self.paint_tex_combo)
         self._set_mode_draw(False)
 
     def _connect_signals(self):
@@ -945,10 +1180,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view.mouse_released.connect(self._on_mouse_released)
         self.properties.changed.connect(self._on_properties_changed)
         self.properties.neighbor_changed.connect(self._on_neighbor_changed)
+        self.properties.wall_row_clicked.connect(self._on_wall_selected_from_panel)
         self.wall_properties.changed.connect(self._on_wall_properties_changed)
+        self.wall_properties.copy_to_all_requested.connect(self._on_copy_wall_textures_to_all)
+        self.wall_properties.wall_selected.connect(self._on_wall_selected_from_panel)
         self.vertex_editor.vertices_changed.connect(self._on_vertices_changed)
         self.vertex_editor.vertex_selected.connect(self._on_vertex_selected)
         self.texture_manager.textures_changed.connect(self._on_textures_changed)
+        self.texture_manager.apply_to_wall_requested.connect(self._apply_texture_to_selected_wall)
+        self.texture_manager.apply_to_sector_requested.connect(self._apply_texture_to_selected_sector_walls)
+        self.texture_manager.apply_to_floor_requested.connect(self._apply_texture_to_selected_sector_floor)
+        self.texture_manager.apply_to_ceiling_requested.connect(self._apply_texture_to_selected_sector_ceiling)
         self.action_select.triggered.connect(lambda: self._set_mode("select"))
         self.action_draw.triggered.connect(lambda: self._set_mode("draw"))
         self.action_circle.triggered.connect(lambda: self._set_mode("circle"))
@@ -963,6 +1205,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.action_save.triggered.connect(self._save_map)
         self.action_split.triggered.connect(lambda: self._set_mode("split"))
         self.action_stairs.triggered.connect(lambda: self._set_mode("stairs"))
+        self.action_paint.triggered.connect(lambda: self._set_mode("paint"))
 
     # Mode handling
     def _set_mode(self, mode: str):
@@ -973,6 +1216,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mode_marquee = (mode == "marquee")
         self.mode_split = (mode == "split")
         self.mode_stairs = (mode == "stairs")
+        self.mode_paint = (mode == "paint")
         self.scale_mode = (mode == "scale")
         self.action_draw.setChecked(self.mode_draw)
         self.action_select.setChecked(mode == "select")
@@ -981,6 +1225,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.action_marquee.setChecked(self.mode_marquee)
         self.action_split.setChecked(self.mode_split)
         self.action_stairs.setChecked(self.mode_stairs)
+        self.action_paint.setChecked(self.mode_paint)
         self.action_grab.setChecked(self.mode_grab)
         self.action_scale.setChecked(self.scale_mode)
         if not self.mode_draw:
@@ -1092,8 +1337,37 @@ class MainWindow(QtWidgets.QMainWindow):
                                     self._refresh_scene()
                             self.split_points.clear()
             self._refresh_scene()
+        elif self.mode_paint:
+            if button == QtCore.Qt.LeftButton:
+                tex = self.paint_tex_combo.currentText()
+                shift_held = bool(modifiers & QtCore.Qt.ShiftModifier)
+                if shift_held:
+                    sector = self._sector_at(pos)
+                    if sector:
+                        for w in sector.walls:
+                            w.upper_texture = tex
+                            w.middle_texture = tex if w.neighbor_id is None else ""
+                            w.lower_texture = tex
+                        self._select_sector(sector)
+                        self._refresh_scene()
+                else:
+                    edge_hit = self._find_edge_at(pos, threshold=14.0)
+                    if edge_hit:
+                        sector, w_idx = edge_hit
+                        w = sector.walls[w_idx]
+                        if w.neighbor_id is not None:
+                            w.upper_texture = tex
+                            w.lower_texture = tex
+                        else:
+                            w.upper_texture = tex
+                            w.middle_texture = tex
+                            w.lower_texture = tex
+                        self._select_wall(sector, w_idx)
+                        self._refresh_scene()
         else:
-            # Select mode - allow direct vertex dragging
+            # Select mode - check Shift + Right click texture shortcut first
+            if self._try_wall_texture_shortcut(point, button):
+                return
             if button == QtCore.Qt.LeftButton:
                 # Check if clicking on a vertex first for direct drag
                 vertex_hit = self._find_vertex_at(pos)
@@ -1105,7 +1379,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     self.grab_origin = sector.walls[v_idx].start
                     self._refresh_scene()
                     return
-                
+
                 # Alt + click on edge to insert vertex
                 if alt_held:
                     edge_hit = self._find_edge_at(pos)
@@ -1116,8 +1390,6 @@ class MainWindow(QtWidgets.QMainWindow):
                     # Alt + click for multi-selection
                     self._toggle_sector_selection(pos)
                 else:
-                    if self._try_wall_texture_shortcut(point, button):
-                        return
                     # Try to select a wall first (click near wall line)
                     wall_selected = self._try_select_wall(pos)
                     if not wall_selected:
@@ -1620,6 +1892,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.selected_sectors = [sector] if sector else []
         self.selected_wall_index = None
         self.properties.set_sector(sector)
+        self.wall_properties.set_sector_walls(sector, -1)
         self.wall_properties.set_wall(None)
         self.vertex_editor.set_sector(sector)
         self._refresh_scene()
@@ -1629,8 +1902,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.selected_wall_index = wall_index
         self.properties.set_sector(sector)
         self.vertex_editor.set_sector(sector)
+        self.wall_properties.set_sector_walls(sector, wall_index)
         if 0 <= wall_index < len(sector.walls):
             self.wall_properties.set_wall(sector.walls[wall_index], wall_index)
+            self.right_panel.setCurrentWidget(self.wall_properties)
         self._refresh_scene()
 
     def _try_select_wall(self, pos: Point) -> bool:
@@ -1857,6 +2132,76 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_wall_properties_changed(self):
         if not self.selected_sector or self.selected_wall_index is None:
             return
+        self.properties._populate_walls()
+        self._refresh_scene()
+
+    def _on_wall_selected_from_panel(self, wall_index: int):
+        if not self.selected_sector:
+            return
+        if 0 <= wall_index < len(self.selected_sector.walls):
+            self._select_wall(self.selected_sector, wall_index)
+
+    def _on_copy_wall_textures_to_all(self):
+        if not self.selected_sector or self.selected_wall_index is None:
+            return
+        if not (0 <= self.selected_wall_index < len(self.selected_sector.walls)):
+            return
+        src = self.selected_sector.walls[self.selected_wall_index]
+        for wall in self.selected_sector.walls:
+            wall.upper_texture = src.upper_texture
+            wall.middle_texture = src.middle_texture if wall.neighbor_id is None else wall.middle_texture
+            wall.lower_texture = src.lower_texture
+        self.wall_properties.set_sector_walls(self.selected_sector, self.selected_wall_index)
+        self.properties._populate_walls()
+        self._refresh_scene()
+
+    def _apply_texture_to_selected_wall(self, tex_name: str):
+        if not self.selected_sector:
+            return
+        if self.selected_wall_index is not None and 0 <= self.selected_wall_index < len(self.selected_sector.walls):
+            w = self.selected_sector.walls[self.selected_wall_index]
+            if w.neighbor_id is not None:
+                w.upper_texture = tex_name
+                w.lower_texture = tex_name
+            else:
+                w.upper_texture = tex_name
+                w.middle_texture = tex_name
+                w.lower_texture = tex_name
+            self.wall_properties.set_sector_walls(self.selected_sector, self.selected_wall_index)
+            self.wall_properties.set_wall(w, self.selected_wall_index)
+            self.properties._populate_walls()
+            self._refresh_scene()
+        else:
+            self._apply_texture_to_selected_sector_walls(tex_name)
+
+    def _apply_texture_to_selected_sector_walls(self, tex_name: str):
+        if not self.selected_sector:
+            return
+        for w in self.selected_sector.walls:
+            w.upper_texture = tex_name
+            w.middle_texture = tex_name if w.neighbor_id is None else ""
+            w.lower_texture = tex_name
+        self.wall_properties.set_sector_walls(
+            self.selected_sector,
+            self.selected_wall_index if self.selected_wall_index is not None else -1,
+        )
+        if self.selected_wall_index is not None and 0 <= self.selected_wall_index < len(self.selected_sector.walls):
+            self.wall_properties.set_wall(self.selected_sector.walls[self.selected_wall_index], self.selected_wall_index)
+        self.properties._populate_walls()
+        self._refresh_scene()
+
+    def _apply_texture_to_selected_sector_floor(self, tex_name: str):
+        if not self.selected_sector:
+            return
+        self.selected_sector.floor_texture = tex_name
+        self.properties.set_sector(self.selected_sector)
+        self._refresh_scene()
+
+    def _apply_texture_to_selected_sector_ceiling(self, tex_name: str):
+        if not self.selected_sector:
+            return
+        self.selected_sector.ceiling_texture = tex_name
+        self.properties.set_sector(self.selected_sector)
         self._refresh_scene()
 
     def _on_vertices_changed(self):
@@ -1870,8 +2215,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_scene()
 
     def _on_textures_changed(self, textures: List[str]):
-        self.textures = textures
-        self.wall_properties.set_textures(textures)
+        self.textures = list(textures)
+        self.wall_properties.set_textures(self.textures)
+        self.properties.set_textures(self.textures)
+        populate_texture_combo(self.paint_tex_combo, self.textures, icon_size=20)
 
     def _try_wall_texture_shortcut(self, point: QtCore.QPointF, button: QtCore.Qt.MouseButton) -> bool:
         """Shift + right click: apply one texture to all walls in clicked sector."""
@@ -1884,14 +2231,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if not sector:
             return False
 
-        text, ok = QtWidgets.QInputDialog.getText(
-            self, "Set wall texture", "Texture name to apply to all walls:", QtWidgets.QLineEdit.Normal, ""
+        choices = self.textures if self.textures else [""]
+        text, ok = QtWidgets.QInputDialog.getItem(
+            self, "Set wall texture", "Texture to apply to all walls:", choices, 0, True
         )
         if not ok:
             return True
         for wall in sector.walls:
             wall.upper_texture = text
-            wall.middle_texture = text
+            wall.middle_texture = text if wall.neighbor_id is None else ""
             wall.lower_texture = text
         self._select_sector(sector)
         self._refresh_scene()
@@ -1901,6 +2249,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _new_map(self):
         self.sectors.clear()
         self.current_vertices.clear()
+        self.extra_map_data.clear()
         self._select_sector(None)
         self._refresh_scene()
 
@@ -1910,13 +2259,26 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load map", start_dir, filter="JSON Files (*.json)")
         if not path:
             return
+        self.load_map_from_path(path)
+
+    def load_map_from_path(self, path: str):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             self.sectors = [SectorData.from_dict(s) for s in data.get("sectors", [])]
-            self.textures = data.get("textures", self.textures)
+            self.extra_map_data = {
+                k: v for k, v in data.items() if k not in ("sectors", "textures")
+            }
+            disk_textures = scan_wall_textures()
+            merged = list(disk_textures)
+            for t in data.get("textures", []):
+                if t and t not in merged:
+                    merged.append(t)
+            self.textures = merged or self.textures
             self.texture_manager.set_textures(self.textures)
             self.wall_properties.set_textures(self.textures)
+            self.properties.set_textures(self.textures)
+            populate_texture_combo(self.paint_tex_combo, self.textures, icon_size=20)
             self._select_sector(None if not self.sectors else self.sectors[0])
         except Exception as exc:  # pylint: disable=broad-except
             QtWidgets.QMessageBox.critical(self, "Load failed", str(exc))
@@ -1929,14 +2291,15 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save map", start_dir, filter="JSON Files (*.json)")
         if not path:
             return
+        self.save_map_to_path(path)
+
+    def save_map_to_path(self, path: str):
         try:
-            data = {
-                "sectors": [s.to_dict() for s in self.sectors],
-                "textures": self.textures
-            }
+            data = dict(self.extra_map_data)
+            data["sectors"] = [s.to_dict() for s in self.sectors]
+            data["textures"] = self.textures
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
-       
         except Exception as exc:  # pylint: disable=broad-except
             QtWidgets.QMessageBox.critical(self, "Save failed", str(exc))
 
@@ -2071,6 +2434,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 pen_line = QtGui.QPen(wall_color(wall.neighbor_id is not None))
                 pen_line.setWidth(2)
             self.scene.addLine(wall.start[0], wall.start[1], wall.end[0], wall.end[1], pen_line)
+            if is_primary:
+                tex_lbl = wall.middle_texture or wall.upper_texture or wall.lower_texture
+                if tex_lbl:
+                    short_name = Path(tex_lbl).stem
+                    mx = (wall.start[0] + wall.end[0]) * 0.5
+                    my = (wall.start[1] + wall.end[1]) * 0.5
+                    lbl = self.scene.addText(short_name)
+                    lbl.setPos(mx - 12, my - 10)
+                    lbl.setScale(0.7)
+                    lbl.setDefaultTextColor(
+                        QtGui.QColor(255, 255, 100) if is_selected_wall else QtGui.QColor(180, 220, 255)
+                    )
         
         # Draw vertices - always show for selected sector, highlight selected vertex
         if sector == self.selected_sector:

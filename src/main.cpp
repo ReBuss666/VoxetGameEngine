@@ -31,7 +31,7 @@ int main() {
     stateManager.setWindow(&window);
     
     stateManager.registerState<MenuState>("Menu");
-    stateManager.registerStateWithParam<PlayState>("Play", "assets/maps/simple_step.json");
+    stateManager.registerStateWithParam<PlayState>("Play", Assets::DEFAULT_MAP);
     stateManager.registerState<PauseState>("Pause");
     stateManager.registerState<OptionsState>("Options");
     
@@ -56,7 +56,7 @@ int main() {
             stateManager.handleInput(*event);
         }
         
-        float deltaTime = clock.restart().asSeconds();
+        float deltaTime = std::min(clock.restart().asSeconds(), 0.05f);
         stateManager.update(deltaTime);
         
         window.clear(sf::Color::Black);

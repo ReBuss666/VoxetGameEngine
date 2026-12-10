@@ -51,8 +51,15 @@ public:
     std::vector<Wall>& getWalls() { return walls_; }
     const std::vector<Wall>& getWalls() const { return walls_; }
     
-    void addWall(const Wall& wall) { walls_.push_back(wall); }
-    void clearWalls() { walls_.clear(); }
+    void addWall(const Wall& wall) {
+        walls_.push_back(wall);
+        updateBounds(wall);
+    }
+    void clearWalls() {
+        walls_.clear();
+        boundsValid_ = false;
+        bounds_ = sf::FloatRect({0.0f, 0.0f}, {0.0f, 0.0f});
+    }
     
     size_t getWallCount() const { return walls_.size(); }
     Wall& getWall(size_t index) { return walls_[index]; }
@@ -60,6 +67,15 @@ public:
 
     bool containsPoint(sf::Vector2f point) const {
         if (walls_.empty()) return false;
+
+        if (boundsValid_) {
+            if (point.x < bounds_.position.x ||
+                point.x > bounds_.position.x + bounds_.size.x ||
+                point.y < bounds_.position.y ||
+                point.y > bounds_.position.y + bounds_.size.y) {
+                return false;
+            }
+        }
 
         int intersections = 0;
         size_t wallCount = walls_.size();
@@ -84,6 +100,9 @@ public:
     }
 
     sf::FloatRect getBounds() const {
+        if (boundsValid_) {
+            return bounds_;
+        }
         if (walls_.empty()) {
             return sf::FloatRect({0.0f, 0.0f}, {0.0f, 0.0f});
         }
@@ -147,6 +166,26 @@ public:
     void setFlags(uint32_t flags) { flags_ = flags; }
 
 private:
+    void updateBounds(const Wall& wall) {
+        sf::Vector2f s = wall.getStart();
+        sf::Vector2f e = wall.getEnd();
+        float wMinX = std::min(s.x, e.x);
+        float wMaxX = std::max(s.x, e.x);
+        float wMinY = std::min(s.y, e.y);
+        float wMaxY = std::max(s.y, e.y);
+
+        if (!boundsValid_) {
+            bounds_ = sf::FloatRect({wMinX, wMinY}, {wMaxX - wMinX, wMaxY - wMinY});
+            boundsValid_ = true;
+        } else {
+            float minX = std::min(bounds_.position.x, wMinX);
+            float maxX = std::max(bounds_.position.x + bounds_.size.x, wMaxX);
+            float minY = std::min(bounds_.position.y, wMinY);
+            float maxY = std::max(bounds_.position.y + bounds_.size.y, wMaxY);
+            bounds_ = sf::FloatRect({minX, minY}, {maxX - minX, maxY - minY});
+        }
+    }
+
     int id_;
     float floorHeight_;
     float ceilingHeight_;
@@ -154,5 +193,7 @@ private:
     std::string ceilingTexture_;
     uint8_t lightLevel_;
     std::vector<Wall> walls_;
+    sf::FloatRect bounds_{{0.0f, 0.0f}, {0.0f, 0.0f}};
+    bool boundsValid_ = false;
     uint32_t flags_ = 0;
 };

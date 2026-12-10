@@ -19,11 +19,11 @@ inline constexpr float WINDOW_CENTER_Y = WINDOW_HEIGHT / 2.0f;
 inline constexpr int TARGET_FPS = 60;
 inline constexpr float FPS_UPDATE_INTERVAL = 0.3f;
 
-inline constexpr float FOV_DEGREES = 60.0f;
+inline constexpr float FOV_DEGREES = 65.0f;
 inline constexpr float FOV_RADIANS =
     FOV_DEGREES * 3.14159265358979323846f / 180.0f;
 
-inline constexpr float RAYCASTER_RENDER_DISTANCE = 20.0f;
+inline constexpr float RAYCASTER_RENDER_DISTANCE = 28.0f;
 inline constexpr float RAYCASTER_WALL_HEIGHT = 64.0f;
 
 inline constexpr unsigned char SKY_R = 70;
@@ -34,8 +34,8 @@ inline constexpr unsigned char FLOOR_R = 50;
 inline constexpr unsigned char FLOOR_G = 50;
 inline constexpr unsigned char FLOOR_B = 50;
 
-inline constexpr float MOUSE_SENSITIVITY = 0.00040f;
-inline constexpr float MOUSE_SENSITIVITY_Y = 0.00040f;
+inline constexpr float MOUSE_SENSITIVITY = 0.0012f;
+inline constexpr float MOUSE_SENSITIVITY_Y = 0.0018f;
 
 inline constexpr float PITCH_MAX = 0.9f;
 inline constexpr float PITCH_MIN = -0.9f;
@@ -58,9 +58,17 @@ inline constexpr float MENU_BUTTON_SPACING = 80.0f;
 inline constexpr float MENU_BUTTON_WIDTH = 300.0f;
 inline constexpr float MENU_BUTTON_HEIGHT = 60.0f;
 
-inline constexpr float PLAYER_SPEED = 300.0f;
+inline constexpr float PLAYER_SPEED = 290.0f;
 inline constexpr float PLAYER_ACCELERATION = 1000.0f;
 inline constexpr float PLAYER_FRICTION = 10.0f;
+
+inline constexpr float PLAYER_GROUND_ACCEL = 14.0f;
+inline constexpr float PLAYER_GROUND_FRICTION = 11.0f;
+inline constexpr float PLAYER_AIR_ACCEL = 3.8f;
+inline constexpr float PLAYER_AIR_FRICTION = 0.8f;
+inline constexpr float PLAYER_SLIDE_BOOST = 140.0f;
+inline constexpr float PLAYER_SLIDE_FRICTION = 3.2f;
+inline constexpr float PLAYER_SLIDE_DURATION = 0.35f;
 
 inline constexpr float PLAYER_WIDTH = 40.0f;
 inline constexpr float PLAYER_HEIGHT = 40.0f;
@@ -68,28 +76,28 @@ inline constexpr float PLAYER_HEIGHT = 40.0f;
 inline constexpr float COLLISION_BUFFER = 1.0f;
 
 inline constexpr float PLAYER_VIEW_HEIGHT = 32.0f;
-inline constexpr float PLAYER_EYE_HEIGHT = 0.5f;
+inline constexpr float PLAYER_EYE_HEIGHT = 0.55f;
 
 inline constexpr float MAX_STEP_HEIGHT = 0.4f;
 
-inline constexpr float PLAYER_SPRINT_MULTIPLIER = 1.8f;
+inline constexpr float PLAYER_SPRINT_MULTIPLIER = 1.65f;
 
-inline constexpr float PLAYER_JUMP_VELOCITY = 4.0f;
-inline constexpr float PLAYER_GRAVITY = 12.0f;
+inline constexpr float PLAYER_JUMP_VELOCITY = 4.2f;
+inline constexpr float PLAYER_GRAVITY = 12.5f;
 inline constexpr float PLAYER_MAX_FALL_SPEED = 10.0f;
 
-inline constexpr float PLAYER_CROUCH_HEIGHT = 0.25f;
-inline constexpr float PLAYER_STAND_HEIGHT = 0.5f;
-inline constexpr float PLAYER_CROUCH_SPEED_MULT = 0.5f;
-inline constexpr float PLAYER_CROUCH_TRANSITION = 2.0f;
+inline constexpr float PLAYER_CROUCH_HEIGHT = 0.26f;
+inline constexpr float PLAYER_STAND_HEIGHT = 0.55f;
+inline constexpr float PLAYER_CROUCH_SPEED_MULT = 0.52f;
+inline constexpr float PLAYER_CROUCH_TRANSITION = 14.0f;
 
-inline constexpr float BOB_FREQUENCY_WALK = 3.0f;
-inline constexpr float BOB_FREQUENCY_SPRINT = 2.5f;
-inline constexpr float BOB_FREQUENCY_CROUCH = 1.5f;
-inline constexpr float BOB_AMPLITUDE_VERTICAL = 0.020f;
-inline constexpr float BOB_AMPLITUDE_HORIZONTAL = 0.010f;
-inline constexpr float BOB_SPRINT_MULTIPLIER = 1.3f;
-inline constexpr float BOB_CROUCH_MULTIPLIER = 0.6f;
+inline constexpr float BOB_FREQUENCY_WALK = 2.1f;
+inline constexpr float BOB_FREQUENCY_SPRINT = 2.9f;
+inline constexpr float BOB_FREQUENCY_CROUCH = 1.4f;
+inline constexpr float BOB_AMPLITUDE_VERTICAL = 0.024f;
+inline constexpr float BOB_AMPLITUDE_HORIZONTAL = 0.012f;
+inline constexpr float BOB_SPRINT_MULTIPLIER = 1.35f;
+inline constexpr float BOB_CROUCH_MULTIPLIER = 0.55f;
 
 inline constexpr float TILE_SIZE = 64.0f;
 inline constexpr float TILE_PADDING = 2.0f;
@@ -112,6 +120,15 @@ inline constexpr const char *SOUND_BUTTON_HOVER =
     "../assets/sounds/button_hover.wav";
 
 inline constexpr const char *PISTOL_FIRE_ANIM = "assets/weapons/pistol/";
+inline constexpr const char *TARGET_TEXTURE =
+    "assets/textures/entity/target/target.png";
+inline constexpr const char *HITMAP_WOOD =
+    "assets/weapons/hitmaps/bullet_hole_wood.png";
+inline constexpr const char *HITMAP_METAL =
+    "assets/weapons/hitmaps/bullet_hole_metal.png";
+inline constexpr const char *HITMAP_GLASS =
+    "assets/weapons/hitmaps/bullet_hole_glass.png";
+inline constexpr const char *DEFAULT_MAP = "assets/maps/polygon.json";
 } // namespace Assets
 
 #ifdef _DEBUG

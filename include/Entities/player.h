@@ -41,6 +41,9 @@ public:
     }
 
     void updateVertical(float deltaTime, float floorHeight) {
+        bool wasGrounded = isGrounded_;
+        float preImpactVel = verticalVelocity_;
+
         if (!isGrounded_) {
             verticalVelocity_ -= PLAYER_GRAVITY * deltaTime;
             
@@ -56,69 +59,85 @@ public:
             verticalVelocity_ = 0.0f;
             isGrounded_ = true;
             isJumping_ = false;
+            if (!wasGrounded && preImpactVel < -1.2f) {
+                landingDip_ = std::clamp(preImpactVel * 0.018f, -0.11f, -0.02f);
+            }
         } else {
             isGrounded_ = false;
         }
 
-        if (currentEyeHeight_ != targetEyeHeight_) {
-            float diff = targetEyeHeight_ - currentEyeHeight_;
-            float step = PLAYER_CROUCH_TRANSITION * deltaTime;
-            
-            if (std::abs(diff) <= step) {
-                currentEyeHeight_ = targetEyeHeight_;
-            } else {
-                currentEyeHeight_ += (diff > 0 ? step : -step);
+        // Smooth exponential crouch transition
+        float crouchLerp = 1.0f - std::exp(-PLAYER_CROUCH_TRANSITION * deltaTime);
+        currentEyeHeight_ += (targetEyeHeight_ - currentEyeHeight_) * crouchLerp;
+        if (std::abs(targetEyeHeight_ - currentEyeHeight_) < 0.0005f) {
+            currentEyeHeight_ = targetEyeHeight_;
+        }
+
+        // Spring landing dip back to 0
+        if (std::abs(landingDip_) > 0.0002f) {
+            landingDip_ *= std::exp(-12.0f * deltaTime);
+        } else {
+            landingDip_ = 0.0f;
+        }
+
+        if (slideTimer_ > 0.0f) {
+            slideTimer_ = std::max(0.0f, slideTimer_ - deltaTime);
+            if (!isCrouching_ || !isGrounded_) {
+                slideTimer_ = 0.0f;
             }
         }
     }
 
-    void updateHeadBob(float deltaTime, bool isMoving) {
-        isMoving_ = isMoving;
-        
-        if (isMoving && isGrounded_) {
+    void updateHeadBob(float deltaTime, float speedRatio) {
+        isMoving_ = speedRatio > 0.08f;
+
+        if (isMoving_ && isGrounded_ && !isSliding()) {
             float frequency = BOB_FREQUENCY_WALK;
-            float amplitudeMultiplier = 1.0f;
-            
+            float amplitudeMultiplier = std::clamp(speedRatio, 0.2f, 1.4f);
+
             if (isSprinting_) {
                 frequency = BOB_FREQUENCY_SPRINT;
-                amplitudeMultiplier = BOB_SPRINT_MULTIPLIER;
+                amplitudeMultiplier *= BOB_SPRINT_MULTIPLIER / PLAYER_SPRINT_MULTIPLIER;
             } else if (isCrouching_) {
                 frequency = BOB_FREQUENCY_CROUCH;
-                amplitudeMultiplier = BOB_CROUCH_MULTIPLIER;
+                amplitudeMultiplier *= BOB_CROUCH_MULTIPLIER;
             }
-            
-            bobPhase_ += frequency * deltaTime * 2.0f * M_PI;
-            
-            while (bobPhase_ >= 2.0f * M_PI) {
-                bobPhase_ -= 2.0f * M_PI;
+
+            bobPhase_ += frequency * deltaTime * 2.0f * static_cast<float>(M_PI);
+
+            while (bobPhase_ >= 2.0f * static_cast<float>(M_PI)) {
+                bobPhase_ -= 2.0f * static_cast<float>(M_PI);
             }
-            
+
             bobVertical_ = std::abs(std::sin(bobPhase_)) * BOB_AMPLITUDE_VERTICAL * amplitudeMultiplier;
             bobHorizontal_ = std::sin(bobPhase_ * 0.5f) * BOB_AMPLITUDE_HORIZONTAL * amplitudeMultiplier;
         } else {
-            bobVertical_ *= (1.0f - 10.0f * deltaTime);
-            bobHorizontal_ *= (1.0f - 10.0f * deltaTime);
-            
-            if (std::abs(bobVertical_) < 0.001f) bobVertical_ = 0.0f;
-            if (std::abs(bobHorizontal_) < 0.001f) bobHorizontal_ = 0.0f;
-            
-            if (!isMoving) {
-                bobPhase_ *= (1.0f - 5.0f * deltaTime);
-            }
+            float decay = std::exp(-12.0f * deltaTime);
+            bobVertical_ *= decay;
+            bobHorizontal_ *= decay;
+
+            if (std::abs(bobVertical_) < 0.0005f) bobVertical_ = 0.0f;
+            if (std::abs(bobHorizontal_) < 0.0005f) bobHorizontal_ = 0.0f;
         }
     }
 
     void jump() {
-        if (isGrounded_ && !isCrouching_) {
+        if (isGrounded_) {
+            if (isCrouching_) {
+                setCrouching(false);
+            }
+            slideTimer_ = 0.0f;
             verticalVelocity_ = PLAYER_JUMP_VELOCITY;
             isGrounded_ = false;
             isJumping_ = true;
-            std::cout << "[Player] Jump!" << std::endl;
         }
     }
 
     void setSprinting(bool sprinting) {
-        if (sprinting && isCrouching_) return;
+        if (sprinting && isCrouching_) {
+            isSprinting_ = false;
+            return;
+        }
         isSprinting_ = sprinting;
     }
 
@@ -127,11 +146,17 @@ public:
             isCrouching_ = true;
             isSprinting_ = false;
             targetEyeHeight_ = PLAYER_CROUCH_HEIGHT;
-            std::cout << "[Player] Crouching" << std::endl;
+            // Crouch-slide boost when crouching at sprint speed
+            float speed = getHorizontalSpeed();
+            if (isGrounded_ && speed > PLAYER_SPEED * 1.15f) {
+                sf::Vector2f dir = velocity_ / speed;
+                velocity_ += dir * PLAYER_SLIDE_BOOST;
+                slideTimer_ = PLAYER_SLIDE_DURATION;
+            }
         } else if (!crouching && isCrouching_) {
             isCrouching_ = false;
+            slideTimer_ = 0.0f;
             targetEyeHeight_ = PLAYER_STAND_HEIGHT;
-            std::cout << "[Player] Standing" << std::endl;
         }
     }
 
@@ -139,16 +164,30 @@ public:
         setCrouching(!isCrouching_);
     }
 
-    
     float getSpeedMultiplier() const {
         if (isCrouching_) return PLAYER_CROUCH_SPEED_MULT;
         if (isSprinting_) return PLAYER_SPRINT_MULTIPLIER;
         return 1.0f;
     }
 
-   
     float getEyeHeight() const {
-        return currentEyeHeight_ + verticalPos_ + bobVertical_;
+        return currentEyeHeight_ + verticalPos_ + bobVertical_ + landingDip_;
+    }
+
+    float getLandingDip() const {
+        return landingDip_;
+    }
+
+    bool isSliding() const {
+        return slideTimer_ > 0.0f;
+    }
+
+    float getHorizontalSpeed() const {
+        return std::hypot(velocity_.x, velocity_.y);
+    }
+
+    void setVelocity(sf::Vector2f vel) {
+        velocity_ = vel;
     }
 
     float getHorizontalBob() const {
@@ -230,10 +269,10 @@ public:
         
         float pitchSpeed = rotationSpeed * 0.5f;
         if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up)) {
-            pitchAngle_ = std::clamp(pitchAngle_ + pitchSpeed * deltaTime, PITCH_MIN, PITCH_MAX);
+            pitchAngle_ = std::clamp(pitchAngle_ - pitchSpeed * deltaTime, PITCH_MIN, PITCH_MAX);
         }
         if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down)) {
-            pitchAngle_ = std::clamp(pitchAngle_ - pitchSpeed * deltaTime, PITCH_MIN, PITCH_MAX);
+            pitchAngle_ = std::clamp(pitchAngle_ + pitchSpeed * deltaTime, PITCH_MIN, PITCH_MAX);
         }
 
         while (viewAngle_ < 0) viewAngle_ += 2.0f * M_PI;
@@ -263,7 +302,11 @@ public:
     void setVerticalPos(float z) { verticalPos_ = z; }
     void setGrounded(bool grounded) { isGrounded_ = grounded; }
     
-    void setViewAngle(float angle) { viewAngle_ = angle; }
+    void setViewAngle(float angle) {
+        constexpr float TWO_PI = 2.0f * static_cast<float>(M_PI);
+        viewAngle_ = std::fmod(angle, TWO_PI);
+        if (viewAngle_ < 0.0f) viewAngle_ += TWO_PI;
+    }
     void setPitchAngle(float pitch) { 
         pitchAngle_ = std::clamp(pitch, PITCH_MIN, PITCH_MAX); 
     }
@@ -294,4 +337,6 @@ private:
     float bobVertical_;
     float bobHorizontal_;
     bool isMoving_;
+    float landingDip_ = 0.0f;
+    float slideTimer_ = 0.0f;
 };

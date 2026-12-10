@@ -15,12 +15,14 @@ public:
         , end_(end)
         , neighborSector_(nullptr)
         , flags_(0)
-    {}
+    {
+        updateGeometry();
+    }
 
     sf::Vector2f getStart() const { return start_; }
     sf::Vector2f getEnd() const { return end_; }
-    void setStart(sf::Vector2f pos) { start_ = pos; }
-    void setEnd(sf::Vector2f pos) { end_ = pos; }
+    void setStart(sf::Vector2f pos) { start_ = pos; updateGeometry(); }
+    void setEnd(sf::Vector2f pos) { end_ = pos; updateGeometry(); }
 
     Sector* getNeighborSector() const { return neighborSector_; }
     void setNeighborSector(Sector* sector) { neighborSector_ = sector; }
@@ -36,13 +38,11 @@ public:
     void setLowerTexture(const std::string& tex) { lowerTexture_ = tex; }
 
     float getLength() const {
-        sf::Vector2f delta = end_ - start_;
-        return std::sqrt(delta.x * delta.x + delta.y * delta.y);
+        return length_;
     }
 
     sf::Vector2f getNormal() const {
-        sf::Vector2f delta = end_ - start_;
-        return sf::Vector2f(-delta.y, delta.x) / getLength();
+        return normal_;
     }
 
     float getSide(sf::Vector2f point) const {
@@ -80,11 +80,23 @@ public:
     void setFlags(uint32_t flags) { flags_ = flags; }
 
 private:
+    void updateGeometry() {
+        sf::Vector2f delta = end_ - start_;
+        length_ = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+        if (length_ > 0.0001f) {
+            normal_ = sf::Vector2f(-delta.y / length_, delta.x / length_);
+        } else {
+            normal_ = {0.0f, 0.0f};
+        }
+    }
+
     sf::Vector2f start_;
     sf::Vector2f end_;
-    Sector* neighborSector_;
+    float length_ = 0.0f;
+    sf::Vector2f normal_{0.0f, 0.0f};
+    Sector* neighborSector_ = nullptr;
     std::string upperTexture_;
     std::string middleTexture_;
     std::string lowerTexture_;
-    uint32_t flags_;
+    uint32_t flags_ = 0;
 };

@@ -15,14 +15,33 @@ public:
     // Map editor uses pixels, game uses UNIT (64.0f)
     static constexpr float DEFAULT_SCALE = 1.0f / 64.0f;
     
+    struct TargetSpawnData {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 1.0f;
+        float endX = 0.0f;
+        float endY = 0.0f;
+        float speed = 0.0f;
+        float health = 100.0f;
+    };
+
+    struct PlayerSpawnData {
+        bool valid = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float angle = 0.0f;
+    };
+
     struct LoadResult {
         bool success;
         std::string error;
         std::vector<std::string> textureList;
+        std::vector<TargetSpawnData> targets;
+        PlayerSpawnData playerSpawn;
     };
 
     static LoadResult loadFromFile(const std::string& filepath, SectorMap& outMap, float scale = DEFAULT_SCALE) {
-        LoadResult result{false, "", {}};
+        LoadResult result{false, "", {}, {}, {}};
         
         std::ifstream file(filepath);
         if (!file.is_open()) {
@@ -40,7 +59,7 @@ public:
     }
 
     static LoadResult loadFromString(const std::string& jsonContent, SectorMap& outMap, float scale = DEFAULT_SCALE) {
-        LoadResult result{false, "", {}};
+        LoadResult result{false, "", {}, {}, {}};
         
         outMap.clear();
         
@@ -50,8 +69,21 @@ public:
             // Simple JSON parser (no external dependencies)
             std::vector<SectorParseData> parsedSectors;
             
-            if (!parseJSON(jsonContent, parsedSectors, result.textureList, result.error)) {
+            if (!parseJSON(jsonContent, parsedSectors, result.textureList, result.targets, result.playerSpawn, result.error)) {
                 return result;
+            }
+
+            // Apply scale to playerSpawn and targets
+            if (result.playerSpawn.valid) {
+                result.playerSpawn.x *= scale;
+                result.playerSpawn.y *= scale;
+            }
+            for (auto& t : result.targets) {
+                t.x *= scale;
+                t.y *= scale;
+                t.endX *= scale;
+                t.endY *= scale;
+                t.speed *= scale;
             }
 
             // Create sectors
@@ -156,6 +188,8 @@ private:
     static bool parseJSON(const std::string& json, 
                          std::vector<SectorParseData>& sectors,
                          std::vector<std::string>& textures,
+                         std::vector<TargetSpawnData>& targets,
+                         PlayerSpawnData& playerSpawn,
                          std::string& error) {
         size_t pos = 0;
         
@@ -201,7 +235,110 @@ private:
             }
         }
 
+        // Parse playerSpawn object (optional)
+        size_t spawnPos = json.find("\"playerSpawn\"");
+        if (spawnPos != std::string::npos) {
+            size_t objStart = json.find('{', spawnPos);
+            if (objStart != std::string::npos) {
+                parsePlayerSpawn(json, objStart, playerSpawn);
+            }
+        }
+
+        // Parse targets array (optional)
+        size_t targetsPos = json.find("\"targets\"");
+        if (targetsPos != std::string::npos) {
+            size_t arrStart = json.find('[', targetsPos);
+            if (arrStart != std::string::npos) {
+                parseTargetsArray(json, arrStart, targets);
+            }
+        }
+
         return true;
+    }
+
+    static void parsePlayerSpawn(const std::string& json, size_t& pos, PlayerSpawnData& spawn) {
+        if (json[pos] != '{') return;
+        pos++;
+        bool hasX = false, hasY = false;
+        while (pos < json.length() && json[pos] != '}') {
+            skipWhitespace(json, pos);
+            if (json[pos] == '}') break;
+            if (json[pos] == ',') { pos++; continue; }
+
+            std::string key = parseString(json, pos);
+            skipWhitespace(json, pos);
+            if (json[pos] != ':') { pos++; continue; }
+            pos++;
+            skipWhitespace(json, pos);
+
+            if (key == "x") {
+                spawn.x = static_cast<float>(parseNumber(json, pos));
+                hasX = true;
+            } else if (key == "y") {
+                spawn.y = static_cast<float>(parseNumber(json, pos));
+                hasY = true;
+            } else if (key == "angle") {
+                spawn.angle = static_cast<float>(parseNumber(json, pos));
+            } else {
+                skipValue(json, pos);
+            }
+        }
+        if (pos < json.length() && json[pos] == '}') pos++;
+        spawn.valid = hasX && hasY;
+    }
+
+    static void parseTargetsArray(const std::string& json, size_t& pos, std::vector<TargetSpawnData>& targets) {
+        skipWhitespace(json, pos);
+        if (json[pos] != '[') return;
+        pos++;
+        while (pos < json.length() && json[pos] != ']') {
+            skipWhitespace(json, pos);
+            if (json[pos] == ']') break;
+            if (json[pos] == ',') { pos++; continue; }
+            if (json[pos] == '{') {
+                TargetSpawnData t;
+                bool hasEndX = false, hasEndY = false;
+                pos++;
+                while (pos < json.length() && json[pos] != '}') {
+                    skipWhitespace(json, pos);
+                    if (json[pos] == '}') break;
+                    if (json[pos] == ',') { pos++; continue; }
+
+                    std::string key = parseString(json, pos);
+                    skipWhitespace(json, pos);
+                    if (json[pos] != ':') { pos++; continue; }
+                    pos++;
+                    skipWhitespace(json, pos);
+
+                    if (key == "x") {
+                        t.x = static_cast<float>(parseNumber(json, pos));
+                    } else if (key == "y") {
+                        t.y = static_cast<float>(parseNumber(json, pos));
+                    } else if (key == "z") {
+                        t.z = static_cast<float>(parseNumber(json, pos));
+                    } else if (key == "endX") {
+                        t.endX = static_cast<float>(parseNumber(json, pos));
+                        hasEndX = true;
+                    } else if (key == "endY") {
+                        t.endY = static_cast<float>(parseNumber(json, pos));
+                        hasEndY = true;
+                    } else if (key == "speed") {
+                        t.speed = static_cast<float>(parseNumber(json, pos));
+                    } else if (key == "health") {
+                        t.health = static_cast<float>(parseNumber(json, pos));
+                    } else {
+                        skipValue(json, pos);
+                    }
+                }
+                if (pos < json.length() && json[pos] == '}') pos++;
+                if (!hasEndX) t.endX = t.x;
+                if (!hasEndY) t.endY = t.y;
+                targets.push_back(t);
+            } else {
+                pos++;
+            }
+        }
+        if (pos < json.length() && json[pos] == ']') pos++;
     }
 
     static void skipWhitespace(const std::string& json, size_t& pos) {

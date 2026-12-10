@@ -103,6 +103,109 @@ public:
         return false;
     }
 
+    sf::Vector2f resolveMovement(sf::Vector2f from, sf::Vector2f& velocity,
+                                 float deltaTime, float radius = 18.0f,
+                                 bool isJumping = false) const {
+        const Sector* startSector = findSectorAt(from);
+        if (!startSector) {
+            velocity = {0.0f, 0.0f};
+            return from;
+        }
+
+        // Gather sectors to check: current sector + immediate portal neighbors
+        std::vector<const Sector*> checkSectors;
+        checkSectors.reserve(6);
+        checkSectors.push_back(startSector);
+        for (const auto& wall : startSector->getWalls()) {
+            if (wall.isPortal()) {
+                const Sector* nb = wall.getNeighborSector();
+                if (nb && std::find(checkSectors.begin(), checkSectors.end(), nb) == checkSectors.end()) {
+                    checkSectors.push_back(nb);
+                }
+            }
+        }
+
+        sf::Vector2f pos = from + velocity * deltaTime;
+        const float radiusSq = radius * radius;
+        const float startFloor = startSector->getFloorHeight();
+
+        // Iterative push-out + tangential velocity slide
+        for (int iter = 0; iter < 3; ++iter) {
+            bool pushed = false;
+            for (const Sector* sec : checkSectors) {
+                for (const auto& wall : sec->getWalls()) {
+                    bool blocks = wall.isSolid();
+                    if (!blocks && wall.isPortal()) {
+                        const Sector* nb = wall.getNeighborSector();
+                        if (!nb) {
+                            blocks = true;
+                        } else if (sec == startSector) {
+                            float heightDiff = nb->getFloorHeight() - startFloor;
+                            if (heightDiff > MAX_STEP_HEIGHT && !isJumping) {
+                                blocks = true;
+                            }
+                        }
+                    }
+                    if (!blocks) {
+                        continue;
+                    }
+
+                    sf::Vector2f closest = wall.closestPoint(pos);
+                    sf::Vector2f delta = pos - closest;
+                    float distSq = delta.x * delta.x + delta.y * delta.y;
+
+                    if (distSq < radiusSq) {
+                        sf::Vector2f n;
+                        if (distSq > 1e-6f) {
+                            float d = std::sqrt(distSq);
+                            n = delta / d;
+                        } else {
+                            n = wall.getNormal();
+                            sf::Vector2f toFrom = from - closest;
+                            if (toFrom.x * n.x + toFrom.y * n.y < 0.0f) {
+                                n = -n;
+                            }
+                        }
+
+                        pos = closest + n * (radius + 0.05f);
+                        float vn = velocity.x * n.x + velocity.y * n.y;
+                        if (vn < 0.0f) {
+                            velocity -= n * vn;
+                        }
+                        pushed = true;
+                    }
+                }
+            }
+            if (!pushed) {
+                break;
+            }
+        }
+
+        // Verify resulting position is inside a valid reachable sector
+        const Sector* endSector = findSectorAt(pos);
+        if (endSector) {
+            float heightDiff = endSector->getFloorHeight() - startFloor;
+            if (endSector == startSector || heightDiff <= MAX_STEP_HEIGHT || isJumping) {
+                return pos;
+            }
+        }
+
+        // Fallback axis-aligned slide
+        sf::Vector2f slideX(from.x + velocity.x * deltaTime, from.y);
+        if (!isBlocked(from, slideX, radius, isJumping)) {
+            velocity.y = 0.0f;
+            return slideX;
+        }
+        sf::Vector2f slideY(from.x, from.y + velocity.y * deltaTime);
+        if (!isBlocked(from, slideY, radius, isJumping)) {
+            velocity.x = 0.0f;
+            return slideY;
+        }
+
+        velocity = {0.0f, 0.0f};
+        return from;
+    }
+
     void clear() {
         sectors_.clear();
         std::cout << "[SectorMap] Cleared all sectors" << std::endl;

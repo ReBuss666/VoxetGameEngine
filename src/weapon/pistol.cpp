@@ -1,5 +1,6 @@
 #include "../../include/weapon/pistol.h"
 #include "../../include/Core/ResourceManager.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -37,37 +38,61 @@ void Gun::loadFrames(const std::vector<std::string> &paths) {
             << std::endl;
 }
 
-void Gun::update(float deltaTime, bool isMoving, bool isSprinting,
+void Gun::update(float deltaTime, float moveSpeedRatio, bool isSprinting,
+                 bool isCrouching, float strafeInput, float landingDip,
                  float mouseDeltaX, float mouseDeltaY) {
   updateAnimation(deltaTime);
-  updateBob(deltaTime, isMoving, isSprinting);
+  updateBob(deltaTime, moveSpeedRatio, isSprinting, isCrouching, strafeInput,
+            landingDip);
   updateSway(deltaTime, mouseDeltaX, mouseDeltaY);
   updateRecoil(deltaTime);
 }
 
-void Gun::updateBob(float deltaTime, bool isMoving, bool isSprinting) {
+void Gun::updateBob(float deltaTime, float moveSpeedRatio, bool isSprinting,
+                    bool isCrouching, float strafeInput, float landingDip) {
+  float smooth = 1.0f - std::exp(-10.0f * deltaTime);
+
+  // Smooth strafe lean, crouch tuck, and landing bounce
+  float targetStrafeX = -strafeInput * 22.0f;
+  currentStrafeX_ += (targetStrafeX - currentStrafeX_) * smooth;
+
+  float targetCrouchY = isCrouching ? 24.0f : 0.0f;
+  currentCrouchY_ += (targetCrouchY - currentCrouchY_) * smooth;
+
+  float targetLandY = landingDip * -280.0f;
+  currentLandY_ += (targetLandY - currentLandY_) * (1.0f - std::exp(-16.0f * deltaTime));
+
   if (!bobEnabled_) {
     currentBobX_ = 0.0f;
     currentBobY_ = 0.0f;
     return;
   }
 
-  if (isMoving) {
-    // Увеличиваем частоту при спринте
-    float freq = isSprinting ? bobFrequency_ * 1.3f : bobFrequency_;
-    float ampMultiplier = isSprinting ? 1.4f : 1.0f;
+  if (moveSpeedRatio > 0.08f) {
+    float freq = isSprinting ? bobFrequency_ * 1.35f : bobFrequency_;
+    if (isCrouching) {
+      freq *= 0.7f;
+    }
+    float ampMultiplier = std::clamp(moveSpeedRatio, 0.25f, 1.5f);
+    if (isCrouching) {
+      ampMultiplier *= 0.55f;
+    }
 
     bobPhase_ += deltaTime * freq;
+    constexpr float TWO_PI = 2.0f * 3.14159265358979323846f;
+    if (bobPhase_ >= TWO_PI) {
+      bobPhase_ -= TWO_PI;
+    }
 
-    // Синусоидальное покачивание
-    currentBobX_ = std::sin(bobPhase_) * bobAmplitudeX_ * ampMultiplier;
-    currentBobY_ =
+    float targetBobX = std::sin(bobPhase_) * bobAmplitudeX_ * ampMultiplier;
+    float targetBobY =
         std::abs(std::sin(bobPhase_ * 2.0f)) * bobAmplitudeY_ * ampMultiplier;
+    currentBobX_ += (targetBobX - currentBobX_) * smooth;
+    currentBobY_ += (targetBobY - currentBobY_) * smooth;
   } else {
-    // Плавное возвращение в исходное положение
-    currentBobX_ *= 0.85f;
-    currentBobY_ *= 0.85f;
-    bobPhase_ = 0.0f;
+    float decay = std::exp(-10.0f * deltaTime);
+    currentBobX_ *= decay;
+    currentBobY_ *= decay;
   }
 }
 
@@ -78,25 +103,16 @@ void Gun::updateSway(float deltaTime, float mouseDeltaX, float mouseDeltaY) {
     return;
   }
 
-  // Целевое смещение: отрицательное, т.к. пистолет смещается в противоположную
-  // сторону mouseDeltaX > 0 (поворот вправо) -> пистолет влево (отрицательное
-  // смещение)
-  targetSwayX_ = -mouseDeltaX * swayAmountX_;
-  targetSwayY_ = -mouseDeltaY * swayAmountY_;
+  targetSwayX_ = std::clamp(-mouseDeltaX * swayAmountX_, -55.0f, 55.0f);
+  targetSwayY_ = std::clamp(-mouseDeltaY * swayAmountY_, -40.0f, 40.0f);
 
-  // Ограничиваем максимальное смещение
-  const float maxSway = 50.0f;
-  targetSwayX_ = std::max(-maxSway, std::min(maxSway, targetSwayX_));
-  targetSwayY_ = std::max(-maxSway, std::min(maxSway, targetSwayY_));
-
-  // Плавная интерполяция к цели
   float lerpFactor = 1.0f - std::exp(-swaySmoothing_ * deltaTime);
   currentSwayX_ += (targetSwayX_ - currentSwayX_) * lerpFactor;
   currentSwayY_ += (targetSwayY_ - currentSwayY_) * lerpFactor;
 
-  // Плавное возвращение цели к нулю
-  targetSwayX_ *= 0.5f;
-  targetSwayY_ *= 0.5f;
+  float targetDecay = std::exp(-14.0f * deltaTime);
+  targetSwayX_ *= targetDecay;
+  targetSwayY_ *= targetDecay;
 }
 
 void Gun::updateAnimation(float deltaTime) {
@@ -126,7 +142,7 @@ void Gun::updateAnimation(float deltaTime) {
   }
 }
 
-void Gun::shoot() {
+bool Gun::shoot() {
   if (state_ == GunState::Idle) {
     state_ = GunState::Shooting;
     animationTimer_ = 0.f;
@@ -136,7 +152,9 @@ void Gun::shoot() {
 
     float randomDir = ((float)rand() / RAND_MAX) * 2.0f - 1.0f;
     targetRecoilX_ += randomDir * recoilForceX_;
+    return true;
   }
+  return false;
 }
 
 void Gun::updateRecoil(float deltaTime) {
@@ -162,9 +180,10 @@ void Gun::render(sf::RenderTarget &target, float screenWidth,
 
   // Базовая позиция: центр-низ + пользовательский offset + тряска + инерция
   float posX = (screenWidth - scaledWidth) / 2.f + offsetX_ + currentBobX_ +
-               currentSwayX_ + currentRecoilX_;
+               currentStrafeX_ + currentSwayX_ + currentRecoilX_;
   float posY = screenHeight - scaledHeight + offsetY_ - currentBobY_ +
-               currentSwayY_ + currentRecoilY_;
+               currentCrouchY_ + currentLandY_ + currentSwayY_ +
+               currentRecoilY_;
 
   sprite_->setPosition({posX, posY});
   target.draw(*sprite_);

@@ -42,7 +42,6 @@ static const std::string SHINE_SHADER_SRC = R"(
 
 void MenuState::onEnter() {
   std::cout << "=== MenuState: Entering ===" << std::endl;
-
   // 1. Загрузка ресурсов логотипа
   logoTexture_ =
       ResourceManager::getInstance().getTexture(Assets::LOGO_TEXTURE);
@@ -182,7 +181,7 @@ void MenuState::update(float deltaTime) {
   totalTime_ += deltaTime;
 
   if (fireEffect_) {
-    fireEffect_->update();
+    fireEffect_->update(deltaTime);
   }
 
   // 1. Анимация подъема логотипа снизу
@@ -245,10 +244,6 @@ void MenuState::render(sf::RenderWindow &window) {
   guiView.setViewport(viewport);
   window.setView(guiView);
 
-  if (fireEffect_) {
-    fireEffect_->render(window);
-  }
-
   if (logoSprite_) {
     if (shaderLoaded_ && logoAnimationComplete_ && shinePos_ >= 0.0f &&
         shinePos_ <= 2.0f) {
@@ -257,6 +252,10 @@ void MenuState::render(sf::RenderWindow &window) {
     } else {
       window.draw(*logoSprite_);
     }
+  }
+
+  if (fireEffect_) {
+    fireEffect_->render(window);
   }
 
   if (logoAnimationComplete_) {
@@ -309,22 +308,29 @@ void MenuState::loadAvailableMaps() {
   }
 
   if (availableMaps_.empty()) {
-    availableMaps_.push_back("simple_step.json");
+    availableMaps_.push_back("polygon.json");
   }
 
   std::sort(availableMaps_.begin(), availableMaps_.end());
   selectedMapIndex_ = 0;
+  for (size_t i = 0; i < availableMaps_.size(); ++i) {
+    if (availableMaps_[i] == "polygon.json") {
+      selectedMapIndex_ = static_cast<int>(i);
+      break;
+    }
+  }
 }
 
 void MenuState::handleButtonClick(const std::string &buttonName) {
   if (buttonName == "Start Game") {
     std::string selectedMap =
         availableMaps_.empty()
-            ? "assets/maps/simple_step.json"
+            ? Assets::DEFAULT_MAP
             : "assets/maps/" + availableMaps_[selectedMapIndex_];
     std::cout << ">>> Starting Game with map: " << selectedMap << " <<<"
               << std::endl;
     if (stateManager_) {
+      stateManager_->setMapPath(selectedMap);
       stateManager_->clearAndSwitchTo("Play");
     }
   } else if (buttonName == "Options") {

@@ -74,7 +74,7 @@ public:
 
     float getMouseSensitivity() const { return mouseSensitivity_; }
     void setMouseSensitivity(float sens) { 
-        mouseSensitivity_ = std::clamp(sens, 0.1f, 3.0f); 
+        mouseSensitivity_ = std::clamp(sens, 0.05f, 3.0f); 
         settingsChanged_ = true;
     }
 
@@ -207,7 +207,7 @@ private:
         masterVolume_ = 1.0f;
         musicVolume_ = 0.7f;
         sfxVolume_ = 1.0f;
-        fov_ = 60.0f;
+        fov_ = 65.0f;
         settingsChanged_ = false;
         
         std::cout << "[GameSettings] Initialized with defaults" << std::endl;

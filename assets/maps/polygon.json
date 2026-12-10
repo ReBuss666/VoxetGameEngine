@@ -1,0 +1,101 @@
+{
+  "playerSpawn": {
+    "x": 128.0,
+    "y": 256.0,
+    "angle": 0.0
+  },
+  "sectors": [
+    {
+      "id": 0,
+      "floorHeight": 0.0,
+      "ceilingHeight": 3.2,
+      "lightLevel": 255,
+      "floorTexture": "floor.png",
+      "ceilingTexture": "concrete.png",
+      "flags": 0,
+      "walls": [
+        {"start": [0, 0], "end": [256, 0], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [256, 0], "end": [256, 64], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [256, 64], "end": [256, 448], "neighborId": 1, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "concrete.png", "flags": 0},
+        {"start": [256, 448], "end": [256, 512], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [256, 512], "end": [0, 512], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [0, 512], "end": [0, 0], "neighborId": null, "upperTexture": "brick.png", "middleTexture": "brick.png", "lowerTexture": "brick.png", "flags": 1}
+      ]
+    },
+    {
+      "id": 1,
+      "floorHeight": 0.0,
+      "ceilingHeight": 3.5,
+      "lightLevel": 235,
+      "floorTexture": "concrete.png",
+      "ceilingTexture": "concrete.png",
+      "flags": 0,
+      "walls": [
+        {"start": [256, 0], "end": [320, 0], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [320, 0], "end": [448, 0], "neighborId": 3, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "planks.png", "flags": 0},
+        {"start": [448, 0], "end": [576, 0], "neighborId": null, "upperTexture": "glass.png", "middleTexture": "glass.png", "lowerTexture": "glass.png", "flags": 1},
+        {"start": [576, 0], "end": [576, 64], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [576, 64], "end": [576, 448], "neighborId": 2, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "brick.png", "flags": 0},
+        {"start": [576, 448], "end": [576, 512], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [576, 512], "end": [448, 512], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [448, 512], "end": [320, 512], "neighborId": null, "upperTexture": "glass.png", "middleTexture": "glass.png", "lowerTexture": "glass.png", "flags": 1},
+        {"start": [320, 512], "end": [256, 512], "neighborId": null, "upperTexture": "brick.png", "middleTexture": "brick.png", "lowerTexture": "brick.png", "flags": 1},
+        {"start": [256, 512], "end": [256, 448], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [256, 448], "end": [256, 64], "neighborId": 0, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "concrete.png", "flags": 0},
+        {"start": [256, 64], "end": [256, 0], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1}
+      ]
+    },
+    {
+      "id": 2,
+      "floorHeight": 0.25,
+      "ceilingHeight": 3.5,
+      "lightLevel": 220,
+      "floorTexture": "floor.png",
+      "ceilingTexture": "concrete.png",
+      "flags": 0,
+      "walls": [
+        {"start": [576, 0], "end": [768, 0], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [768, 0], "end": [960, 0], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [960, 0], "end": [960, 160], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [960, 160], "end": [960, 352], "neighborId": null, "upperTexture": "brick.png", "middleTexture": "brick.png", "lowerTexture": "brick.png", "flags": 1},
+        {"start": [960, 352], "end": [960, 512], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [960, 512], "end": [768, 512], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [768, 512], "end": [576, 512], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [576, 512], "end": [576, 448], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1},
+        {"start": [576, 448], "end": [576, 64], "neighborId": 1, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "brick.png", "flags": 0},
+        {"start": [576, 64], "end": [576, 0], "neighborId": null, "upperTexture": "concrete.png", "middleTexture": "concrete.png", "lowerTexture": "concrete.png", "flags": 1}
+      ]
+    },
+    {
+      "id": 3,
+      "floorHeight": 0.2,
+      "ceilingHeight": 2.8,
+      "lightLevel": 210,
+      "floorTexture": "floor.png",
+      "ceilingTexture": "planks.png",
+      "flags": 0,
+      "walls": [
+        {"start": [320, -160], "end": [448, -160], "neighborId": null, "upperTexture": "glass.png", "middleTexture": "glass.png", "lowerTexture": "glass.png", "flags": 1},
+        {"start": [448, -160], "end": [448, 0], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1},
+        {"start": [448, 0], "end": [320, 0], "neighborId": 1, "upperTexture": "concrete.png", "middleTexture": "", "lowerTexture": "planks.png", "flags": 0},
+        {"start": [320, 0], "end": [320, -160], "neighborId": null, "upperTexture": "planks.png", "middleTexture": "planks.png", "lowerTexture": "planks.png", "flags": 1}
+      ]
+    }
+  ],
+  "targets": [
+    {"x": 416, "y": 144, "z": 1.0, "endX": 416, "endY": 144, "speed": 0, "health": 100},
+    {"x": 416, "y": 368, "z": 1.0, "endX": 416, "endY": 368, "speed": 0, "health": 100},
+    {"x": 520, "y": 128, "z": 1.0, "endX": 520, "endY": 384, "speed": 95, "health": 100},
+    {"x": 660, "y": 368, "z": 1.25, "endX": 660, "endY": 144, "speed": 75, "health": 100},
+    {"x": 760, "y": 112, "z": 1.25, "endX": 760, "endY": 400, "speed": 130, "health": 100},
+    {"x": 880, "y": 256, "z": 1.25, "endX": 880, "endY": 256, "speed": 0, "health": 100}
+  ],
+  "textures": [
+    "brick.png",
+    "concrete.png",
+    "floor.png",
+    "glass.png",
+    "planks.png",
+    "wood.png"
+  ]
+}

@@ -196,7 +196,7 @@ private:
     sensOption.type = Option::SLIDER;
     sensOption.sliderValue = settings.getMouseSensitivity();
     std::ostringstream ss;
-    ss << std::fixed << std::setprecision(1) << sensOption.sliderValue;
+    ss << std::fixed << std::setprecision(2) << sensOption.sliderValue;
     sensOption.value = ss.str();
     options_.push_back(sensOption);
 
@@ -301,10 +301,10 @@ private:
     case Option::SLIDER:
       if (opt.name == "Mouse Sensitivity") {
         opt.sliderValue =
-            std::clamp(opt.sliderValue + direction * 0.1f, 0.1f, 3.0f);
+            std::clamp(opt.sliderValue + direction * 0.05f, 0.05f, 3.0f);
         settings.setMouseSensitivity(opt.sliderValue);
         std::ostringstream ss;
-        ss << std::fixed << std::setprecision(1) << opt.sliderValue;
+        ss << std::fixed << std::setprecision(2) << opt.sliderValue;
         opt.value = ss.str();
       } else if (opt.name == "Field of View") {
         opt.sliderValue =
@@ -369,10 +369,13 @@ private:
     auto &settings = GameSettings::getInstance();
     settings.saveSettings();
 
-    if (stateManager_) {
-      std::cout << "[OptionsState] Settings saved. Restart may be needed for "
-                   "some changes."
-                << std::endl;
+    if (window_) {
+      window_->setVerticalSyncEnabled(settings.isVSyncEnabled());
+      if (!settings.isVSyncEnabled()) {
+        window_->setFramerateLimit(settings.getFPSLimit());
+      } else {
+        window_->setFramerateLimit(0);
+      }
     }
   }
 
@@ -440,7 +443,7 @@ private:
     float fillRatio = 0.f;
     const Option &opt = options_[optionIndex];
     if (opt.name == "Mouse Sensitivity") {
-      fillRatio = (opt.sliderValue - 0.1f) / 2.9f;
+      fillRatio = (opt.sliderValue - 0.05f) / 2.95f;
     } else if (opt.name == "Field of View") {
       fillRatio = (opt.sliderValue - 45.f) / 75.f;
     } else {

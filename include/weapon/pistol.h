@@ -12,9 +12,11 @@ public:
   // Альтернативный конструктор со списком путей
   Gun(const std::vector<std::string> &framePaths);
 
-  void update(float deltaTime, bool isMoving = false, bool isSprinting = false,
+  void update(float deltaTime, float moveSpeedRatio = 0.0f,
+              bool isSprinting = false, bool isCrouching = false,
+              float strafeInput = 0.0f, float landingDip = 0.0f,
               float mouseDeltaX = 0.0f, float mouseDeltaY = 0.0f);
-  void shoot();
+  bool shoot();
   void render(sf::RenderTarget &target, float screenWidth, float screenHeight);
 
   bool isAnimating() const { return state_ == GunState::Shooting; }
@@ -59,8 +61,8 @@ private:
   GunState state_ = GunState::Idle;
   size_t currentFrame_ = 0;
   float animationTimer_ = 0.0f;
-  float frameDuration_ = 0.03f; // Скорость анимации выстрела
-  float scale_ = 4.0f;
+  float frameDuration_ = 0.025f; // Скорость анимации выстрела
+  float scale_ = 8.0f;           // 240x150 * 8 = 1920x1200
 
   // Позиция (смещение от центра-низа)
   float offsetX_ = -5.0f; // + вправо, - влево
@@ -89,8 +91,13 @@ private:
 
   void loadFrames(const std::vector<std::string> &paths);
   void updateAnimation(float deltaTime);
-  void updateBob(float deltaTime, bool isMoving, bool isSprinting);
+  void updateBob(float deltaTime, float moveSpeedRatio, bool isSprinting,
+                 bool isCrouching, float strafeInput, float landingDip);
   void updateSway(float deltaTime, float mouseDeltaX, float mouseDeltaY);
+
+  float currentStrafeX_ = 0.0f;
+  float currentCrouchY_ = 0.0f;
+  float currentLandY_ = 0.0f;
 
   // Отклонение ствола при выстреле (recoil)
   float recoilForceY_ = 25.0f;
