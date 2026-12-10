@@ -5,6 +5,7 @@
 #include "../include/States/PlayState_Sector.h"
 #include "../include/States/PauseState.h"
 #include "../include/States/OptionsState.h"
+#include <algorithm>
 #include <iostream>
 
 int main() {

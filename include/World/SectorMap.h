@@ -3,6 +3,7 @@
 #include "Wall.h"
 #include "../Utils/settings.h"
 #include <SFML/Graphics.hpp>
+#include <algorithm>
 #include <vector>
 #include <memory>
 #include <unordered_map>
